@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
 
+#include <bootm.h>
 #include <env.h>
 #include <fdtdec.h>
 #include <init.h>
 #include <lmb.h>
 #include <log.h>
+#include <wdt.h>
 #include <asm/io.h>
 #include <asm/armv8/mmu.h>
 #include <asm/system.h>
@@ -126,6 +128,13 @@ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
 {
 	/* Keep relocation below wifi/ccci/SCP/atf-log no-map at 0xbf000000-0xc0000000 */
 	return min_t(phys_addr_t, gd->ram_top, 0xbf000000);
+}
+
+void board_quiesce_devices(void)
+{
+	/* MTK WDT caps at ~16 s, the OS would reset before its driver loads */
+	if (IS_ENABLED(CONFIG_WDT))
+		wdt_stop_all();
 }
 
 void reset_cpu(void)
