@@ -137,13 +137,7 @@ static int ufs_mtk_pre_link(struct ufs_hba *hba)
 
 	tmp &= ~(1 << 6);
 
-	ret = ufshcd_dme_set(hba, UIC_ARG_MIB(VS_SAVEPOWERCONTROL), tmp);
-	if (ret)
-		return ret;
-
-	ret = ufshcd_dme_set(hba, UIC_ARG_MIB(0x1585), tmp);
-
-	return ret;
+	return ufshcd_dme_set(hba, UIC_ARG_MIB(VS_SAVEPOWERCONTROL), tmp);
 }
 
 static void ufs_mtk_cfg_unipro_cg(struct ufs_hba *hba, bool enable)
@@ -363,7 +357,11 @@ static int ufs_mtk_init(struct ufs_hba *hba)
 //		return err;
 //	}
 
-	ufs_mtk_setup_ref_clk(hba, true);
+	if ((ufshcd_readl(hba, REG_CONTROLLER_ENABLE) & CONTROLLER_ENABLE) &&
+	    (ufshcd_readl(hba, REG_CONTROLLER_STATUS) & DEVICE_PRESENT))
+		hba->quirks |= UFSHCD_QUIRK_KEEP_LINK_ACTIVE;
+	else
+		ufs_mtk_setup_ref_clk(hba, true);
 	ufs_mtk_get_hw_ip_version(hba);
 
 	return 0;

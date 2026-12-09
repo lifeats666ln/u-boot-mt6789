@@ -1506,6 +1506,7 @@ static int ufs_scsi_exec(struct udevice *scsi_dev, struct scsi_cmd *pccb)
 	u32 upiu_flags;
 	int ocs, result = 0;
 	u8 scsi_status;
+	int err;
 
 	ufshcd_prepare_req_desc_hdr(hba, &upiu_flags, pccb->dma_dir);
 	ufshcd_prepare_utp_scsi_cmd_upiu(hba, pccb, upiu_flags);
@@ -1513,9 +1514,12 @@ static int ufs_scsi_exec(struct udevice *scsi_dev, struct scsi_cmd *pccb)
 
 	ufshcd_cache_flush(pccb->pdata, pccb->datalen);
 
-	ufshcd_send_command(hba, TASK_TAG);
+	err = ufshcd_send_command(hba, TASK_TAG);
 
 	ufshcd_cache_invalidate(pccb->pdata, pccb->datalen);
+
+	if (err)
+		return err;
 
 	ocs = ufshcd_get_tr_ocs(hba);
 	switch (ocs) {
@@ -1526,8 +1530,15 @@ static int ufs_scsi_exec(struct udevice *scsi_dev, struct scsi_cmd *pccb)
 			result = ufshcd_get_rsp_upiu_result(hba->ucd_rsp_ptr);
 
 			scsi_status = result & MASK_SCSI_STATUS;
-			if (scsi_status)
+			if (scsi_status) {
+				u8 *sense = hba->ucd_rsp_ptr->sr.sense_data;
+
+				if ((sense[2] & 0xf) != SENSE_UNIT_ATTENTION)
+					dev_err(hba->dev, "SCSI %02x sense %x/%02x/%02x\n",
+						pccb->cmd[0], sense[2] & 0xf,
+						sense[12], sense[13]);
 				return -EINVAL;
+			}
 
 			break;
 		case UPIU_TRANSACTION_REJECT_UPIU:
@@ -1925,6 +1936,35 @@ static int ufs_start(struct ufs_hba *hba)
 	return 0;
 }
 
+static int ufshcd_take_over_link(struct ufs_hba *hba)
+{
+	struct ufs_dev_desc card = {0};
+	int err;
+
+	ufshcd_writel(hba, 0, REG_UTP_TRANSFER_REQ_LIST_RUN_STOP);
+	ufshcd_writel(hba, 0, REG_UTP_TASK_REQ_LIST_RUN_STOP);
+	wmb(); /* stop the lists before polling them */
+
+	err = ufshcd_wait_for_register(hba, REG_UTP_TRANSFER_REQ_LIST_RUN_STOP,
+				       UTP_TRANSFER_REQ_LIST_RUN_STOP_BIT, 0, 100);
+	if (!err)
+		err = ufshcd_wait_for_register(hba, REG_UTP_TASK_REQ_LIST_RUN_STOP,
+					       UTP_TASK_REQ_LIST_RUN_STOP_BIT, 0, 100);
+	if (!err)
+		err = ufshcd_make_hba_operational(hba);
+	if (!err)
+		err = ufshcd_verify_dev_init(hba);
+	if (!err) {
+		ufshcd_init_desc_sizes(hba);
+		err = ufs_get_device_desc(hba, &card);
+	}
+
+	if (err)
+		dev_warn(hba->dev, "link takeover failed (%d)\n", err);
+
+	return err;
+}
+
 int ufshcd_probe(struct udevice *ufs_dev, struct ufs_hba_ops *hba_ops)
 {
 	struct ufs_hba *hba = dev_get_uclass_priv(ufs_dev);
@@ -1998,6 +2038,12 @@ int ufshcd_probe(struct udevice *ufs_dev, struct ufs_hba_ops *hba_ops)
 	ufshcd_writel(hba, 0, REG_INTERRUPT_ENABLE);
 
 	mb(); /* flush previous writes */
+
+	if ((hba->quirks & UFSHCD_QUIRK_KEEP_LINK_ACTIVE) &&
+	    !ufshcd_take_over_link(hba)) {
+		scsi_plat->max_bytes_per_req = 128 * 1024;
+		return 0;
+	}
 
 	/* Reset the attached device */
 	ufshcd_device_reset(hba);

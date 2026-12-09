@@ -674,6 +674,9 @@ enum ufshcd_quirks {
 	 * single doorbell mode.
 	 */
 	UFSHCD_QUIRK_BROKEN_LSDBS_CAP			= 1 << 25,
+
+	/* Reuse the link an earlier boot stage left up */
+	UFSHCD_QUIRK_KEEP_LINK_ACTIVE			= 1 << 26,
 };
 
 struct ufs_hba {
