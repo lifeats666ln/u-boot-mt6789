@@ -63,6 +63,7 @@
 
 #define U3P_USBPHYACR6			0x018
 #define PA6_RG_U2_PRE_EMP		GENMASK(31, 30)
+#define PA6_RG_U2_PHY_REV4		BIT(28)
 #define PA6_RG_U2_BC11_SW_EN		BIT(23)
 #define PA6_RG_U2_OTG_VBUSCMP_EN	BIT(20)
 #define PA6_RG_U2_DISCTH		GENMASK(7, 4)
@@ -247,6 +248,8 @@ struct tphy_pdata {
 	 */
 	bool sw_pll_48m_to_26m;
 	bool force_otg_vbus;
+	bool u2_phy_rev4;
+	u8 u2_sqth;
 };
 
 struct u2phy_banks {
@@ -674,6 +677,13 @@ static void u2_phy_props_set(struct mtk_tphy *tphy,
 	if (instance->pre_emphasis)
 		clrsetbits_le32(com + U3P_USBPHYACR6, PA6_RG_U2_PRE_EMP,
 				FIELD_PREP(PA6_RG_U2_PRE_EMP, instance->pre_emphasis));
+
+	if (tphy->pdata->u2_sqth)
+		clrsetbits_le32(com + U3P_USBPHYACR6, PA6_RG_U2_SQTH,
+				FIELD_PREP(PA6_RG_U2_SQTH, tphy->pdata->u2_sqth));
+
+	if (tphy->pdata->u2_phy_rev4)
+		setbits_le32(com + U3P_USBPHYACR6, PA6_RG_U2_PHY_REV4);
 }
 
 /* type switch for usb3/pcie/sgmii/sata */
@@ -949,6 +959,8 @@ static struct tphy_pdata tphy_v2_pdata = {
 static struct tphy_pdata mt6789_pdata = {
 	.version = MTK_TPHY_V2,
 	.force_otg_vbus = true,
+	.u2_phy_rev4 = true,
+	.u2_sqth = 5,
 };
 
 static struct tphy_pdata mt8195_pdata = {

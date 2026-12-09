@@ -33,13 +33,14 @@
 #define USBCOM_INT_STATUS	BIT(2)
 
 #define MTK_MUSB_MAX_EP_NUM	8
-#define MTK_MUSB_RAM_BITS	16
+#define MTK_MUSB_RAM_BITS	11
 
 struct mtk_musb_glue {
 	struct musb_host_data mdata;
 	struct device dev;
 	struct clk_bulk clks;
 	struct phy phy;
+	bool inited;
 	bool enabled;
 };
 
@@ -80,10 +81,53 @@ static irqreturn_t mtk_musb_interrupt(int irq, void *__hci)
 	return retval;
 }
 
+static int mtk_musb_hw_init(struct musb *musb)
+{
+	struct mtk_musb_glue *glue = to_mtk_musb_glue(musb->controller);
+	int ret;
+
+	if (glue->inited)
+		return 0;
+
+	ret = clk_enable_bulk(&glue->clks);
+	if (ret)
+		return ret;
+
+	if (generic_phy_valid(&glue->phy)) {
+		ret = generic_phy_init(&glue->phy);
+		if (ret)
+			goto err_clk;
+
+		ret = generic_phy_power_on(&glue->phy);
+		if (ret)
+			goto err_phy;
+
+		glue->enabled = true;
+	}
+
+	musb_writew(musb->mregs, MUSB_TXTOGEN, MTK_TOGGLE_EN);
+	musb_writew(musb->mregs, MUSB_RXTOGEN, MTK_TOGGLE_EN);
+	musb_writel(musb->mregs, USB_L1INTM,
+		    TX_INT_STATUS | RX_INT_STATUS | USBCOM_INT_STATUS);
+
+	glue->inited = true;
+	return 0;
+
+err_phy:
+	generic_phy_exit(&glue->phy);
+err_clk:
+	clk_disable_bulk(&glue->clks);
+	return ret;
+}
+
 static int mtk_musb_enable(struct musb *musb)
 {
 	struct mtk_musb_glue *glue = to_mtk_musb_glue(musb->controller);
 	int ret;
+
+	ret = mtk_musb_hw_init(musb);
+	if (ret)
+		return ret;
 
 	musb_ep_select(musb->mregs, 0);
 	musb_writeb(musb->mregs, MUSB_FADDR, 0);
@@ -116,43 +160,24 @@ static void mtk_musb_disable(struct musb *musb)
 
 static int mtk_musb_init(struct musb *musb)
 {
-	struct mtk_musb_glue *glue = to_mtk_musb_glue(musb->controller);
-	int ret;
-
-	ret = clk_enable_bulk(&glue->clks);
-	if (ret)
-		return ret;
-
-	if (generic_phy_valid(&glue->phy)) {
-		ret = generic_phy_init(&glue->phy);
-		if (ret)
-			return ret;
-
-		ret = generic_phy_power_on(&glue->phy);
-		if (ret)
-			return ret;
-
-		glue->enabled = true;
-	}
-
-	musb_writew(musb->mregs, MUSB_TXTOGEN, MTK_TOGGLE_EN);
-	musb_writew(musb->mregs, MUSB_RXTOGEN, MTK_TOGGLE_EN);
-	musb_writel(musb->mregs, USB_L1INTM,
-		    TX_INT_STATUS | RX_INT_STATUS | USBCOM_INT_STATUS);
-
 	musb->isr = mtk_musb_interrupt;
-	return 0;
+
+	return mtk_musb_hw_init(musb);
 }
 
 static int mtk_musb_exit(struct musb *musb)
 {
 	struct mtk_musb_glue *glue = to_mtk_musb_glue(musb->controller);
 
+	if (!glue->inited)
+		return 0;
+
 	mtk_musb_disable(musb);
 	if (generic_phy_valid(&glue->phy))
 		generic_phy_exit(&glue->phy);
 	clk_disable_bulk(&glue->clks);
 
+	glue->inited = false;
 	return 0;
 }
 
@@ -174,10 +199,10 @@ static struct musb_fifo_cfg mtk_musb_mode_cfg[] = {
 	MUSB_EP_FIFO_SINGLE(4, FIFO_RX, 512),
 	MUSB_EP_FIFO_SINGLE(5, FIFO_TX, 512),
 	MUSB_EP_FIFO_SINGLE(5, FIFO_RX, 512),
-	MUSB_EP_FIFO_SINGLE(6, FIFO_TX, 512),
-	MUSB_EP_FIFO_SINGLE(6, FIFO_RX, 512),
+	MUSB_EP_FIFO_SINGLE(6, FIFO_TX, 1024),
+	MUSB_EP_FIFO_SINGLE(6, FIFO_RX, 1024),
 	MUSB_EP_FIFO_SINGLE(7, FIFO_TX, 512),
-	MUSB_EP_FIFO_SINGLE(7, FIFO_RX, 512),
+	MUSB_EP_FIFO_SINGLE(7, FIFO_RX, 64),
 };
 
 static struct musb_hdrc_config mtk_musb_config = {
@@ -236,8 +261,12 @@ static int mtk_musb_probe(struct udevice *dev)
 			return -EIO;
 
 		ret = usb_add_gadget_udc(&glue->dev, &host->host->g);
-		if (ret)
+		if (ret) {
+			musb_stop(host->host);
+			free(host->host);
+			host->host = NULL;
 			return ret;
+		}
 	}
 
 	return 0;
