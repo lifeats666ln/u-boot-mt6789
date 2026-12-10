@@ -11,13 +11,92 @@
 #include <asm/global_data.h>
 #include <linux/bitops.h>
 #include <linux/kernel.h>
+#include <linux/libfdt.h>
 #include <linux/sizes.h>
 
 #define INFRACFG_AO_BASE	0x10001000
 #define MODULE_SW_CG_2_CLR	0xa8
 #define SSUSB_CG		BIT(1)
 
+#define MT6789_MAX_REGIONS	64
+
 DECLARE_GLOBAL_DATA_PTR;
+
+static struct mm_region mt6789_mem_map[MT6789_MAX_REGIONS] = {
+	{
+		.virt = 0,
+		.phys = 0,
+		.size = SZ_1G,
+		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
+			 PTE_BLOCK_NON_SHARE | PTE_BLOCK_PXN | PTE_BLOCK_UXN,
+	},
+};
+
+struct mm_region *mem_map = mt6789_mem_map;
+
+static struct mm_region *mt6789_map(struct mm_region *r, u64 start, u64 end,
+				    u64 attrs)
+{
+	r->virt = start;
+	r->phys = start;
+	r->size = end - start;
+	r->attrs = attrs;
+
+	return r + 1;
+}
+
+/* The EMI MPU guards some no-map carveouts after LK, keep them unmapped */
+static void mt6789_map_dram(void)
+{
+	const void *blob = gd->fdt_blob;
+	struct mm_region *r = &mt6789_mem_map[1];
+	struct mm_region *last = &mt6789_mem_map[MT6789_MAX_REGIONS - 2];
+	u64 pos = gd->ram_base;
+	u64 end = gd->ram_base + gd->ram_size;
+	int rsv = fdt_path_offset(blob, "/reserved-memory");
+	fdt_addr_t base;
+	fdt_size_t size;
+	int node;
+
+	while (pos < end && r < last) {
+		u64 next = end, skip = end;
+
+		fdt_for_each_subnode(node, blob, rsv) {
+			if (!fdt_getprop(blob, node, "no-map", NULL))
+				continue;
+
+			base = fdtdec_get_addr_size_auto_parent(blob, rsv, node,
+								"reg", 0, &size,
+								false);
+			if (base == FDT_ADDR_T_NONE ||
+			    ALIGN(base + size, SZ_4K) <= pos ||
+			    ALIGN_DOWN(base, SZ_4K) >= next)
+				continue;
+
+			next = max(ALIGN_DOWN(base, SZ_4K), pos);
+			skip = ALIGN(base + size, SZ_4K);
+		}
+
+		if (next > pos)
+			r = mt6789_map(r, pos, next, PTE_BLOCK_MEMTYPE(MT_NORMAL) |
+				       PTE_BLOCK_OUTER_SHARE);
+		pos = skip;
+	}
+
+	node = fdt_node_offset_by_compatible(blob, -1, "simple-framebuffer");
+	if (node >= 0) {
+		base = fdtdec_get_addr_size_auto_noparent(blob, node, "reg", 0,
+							  &size, false);
+		if (base != FDT_ADDR_T_NONE && base >= end)
+			r = mt6789_map(r, ALIGN_DOWN(base, SZ_4K),
+				       ALIGN(base + size, SZ_4K),
+				       PTE_BLOCK_MEMTYPE(MT_NORMAL_NC) |
+				       PTE_BLOCK_INNER_SHARE | PTE_BLOCK_PXN |
+				       PTE_BLOCK_UXN);
+	}
+
+	r->size = 0;
+}
 
 int print_cpuinfo(void)
 {
@@ -35,6 +114,8 @@ int dram_init(void)
 
 	// Fix ram_size to 2GB, above that things start to break
 	gd->ram_size = get_ram_size((void *)gd->ram_base, SZ_2G);
+
+	mt6789_map_dram();
 
 	return 0;
 }
@@ -81,89 +162,3 @@ int board_late_init(void)
 
 	return 0;
 }
-
-static struct mm_region vicky_mem_map[] = {
-	{
-		/* Peripheral region */
-		.virt = 0x00000000UL,
-		.phys = 0x00000000UL,
-		.size = 0x40000000UL,
-		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
-		PTE_BLOCK_NON_SHARE |
-		PTE_BLOCK_PXN | PTE_BLOCK_UXN,
-	},
-	{
-		/* DRAM region 0 */
-		.virt = 0x040000000UL,
-		.phys = 0x040000000UL,
-		.size = 0x026f00000UL,
-		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) | PTE_BLOCK_OUTER_SHARE
-	},
-	{
-		/* TEE Reserved 0 */
-		.virt = 0x70000000UL,
-		.phys = 0x70000000UL,
-		.size = 0x04600000UL,
-		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
-		PTE_BLOCK_NON_SHARE |
-		PTE_BLOCK_PXN | PTE_BLOCK_UXN,
-	},
-	{
-		/* DRAM region 1 */
-		.virt = 0x70000000UL,
-		.phys = 0x70000000UL,
-		.size = 0x08000000UL,
-		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) | PTE_BLOCK_OUTER_SHARE
-	},
-	{
-		/* TEE Reserved 1 */
-		.virt = 0x7de00000UL,
-		.phys = 0x7de00000UL,
-		.size = 0x00800000UL,
-		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
-		PTE_BLOCK_NON_SHARE |
-		PTE_BLOCK_PXN | PTE_BLOCK_UXN,
-	},
-	{
-		/* DRAM region 2 */
-		.virt = 0x7ffff000UL,
-		.phys = 0x7ffff000UL,
-		.size = 0x7e0d1000UL,
-		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) | PTE_BLOCK_OUTER_SHARE
-	},
-	{
-		/* Framebuffer Reserved */
-		.virt = 0xfe0d0000UL,
-		.phys = 0xfe0d0000UL,
-		.size = 0x01df0000UL,
-		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL_NC) | PTE_BLOCK_INNER_SHARE |PTE_BLOCK_PXN | PTE_BLOCK_UXN
-	},
-	{
-		/* DRAM region 3 */
-		.virt = 0xfecd0000UL,
-		.phys = 0xfecd0000UL,
-		.size = 0x4132f000UL,
-		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) | PTE_BLOCK_OUTER_SHARE
-	},
-	{
-		/* DRAM Controller 0 Reserved */
-		.virt = 0x03ffff000UL,
-		.phys = 0x03ffff000UL,
-		.size = 0x000001000UL,
-		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
-		PTE_BLOCK_NON_SHARE |
-		PTE_BLOCK_PXN | PTE_BLOCK_UXN,
-	},
-	{
-		/* DRAM region 4 */
-		.virt = 0x140000000UL,
-		.phys = 0x140000000UL,
-		.size = 0x0c0000000UL,
-		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) | PTE_BLOCK_OUTER_SHARE
-	},
-	{
-		0,
-	}
-};
-
-struct mm_region *mem_map = vicky_mem_map;
