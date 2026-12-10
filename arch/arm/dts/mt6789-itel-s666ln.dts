@@ -214,10 +214,12 @@
 			compatible = "mediatek,minirdump";
 		};
 
-		mblock-10-pstore {
+		ramoops@48090000 {
+			compatible = "ramoops";
 			reg = <0x00 0x48090000 0x00 0xe0000>;
-			no-map;
-			compatible = "mediatek,pstore";
+			record-size = <0x10000>;
+			console-size = <0x40000>;
+			pmsg-size = <0x40000>;
 		};
 
 		mblock-9-aee_debug_kinfo {

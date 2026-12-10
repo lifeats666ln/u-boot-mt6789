@@ -29,4 +29,5 @@ On a normal boot LK write protects UFS ranges that include the boot
 partitions. In recovery mode it does not, and U-Boot then starts fastboot
 right away. ``reboot recovery`` from Linux or the boot menu gets there.
 
-U-Boot passes the KASLR seed of LK on to the kernel.
+U-Boot passes the KASLR seed of LK on to the kernel. When the previous boot
+left an oops or panic in pstore, U-Boot shows it and opens the boot menu.
