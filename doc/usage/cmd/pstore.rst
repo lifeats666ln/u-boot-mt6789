@@ -90,6 +90,9 @@ using::
 
     => pstore display
 
+It fails when there is no record of the given type, so a script can check
+for an oops or panic dump of the previous boot with ``pstore display dump``.
+
 Or saved to an existing directory in an Ext2 or Ext4 partition, e.g. on root
 directory of 1st partition of the 2nd MMC::
 

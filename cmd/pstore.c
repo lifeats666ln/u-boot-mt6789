@@ -250,6 +250,7 @@ static int pstore_display(struct cmd_tbl *cmdtp, int flag,  int argc,
 	u32 size;
 	int header_len = 0;
 	bool compressed;
+	bool found = false;
 
 	if (argc > 1) {
 		if (!strcmp(argv[1], "dump"))
@@ -299,6 +300,7 @@ static int pstore_display(struct cmd_tbl *cmdtp, int flag,  int argc,
 				continue;
 			}
 
+			found = true;
 			if (compressed) {
 				printf("Compressed buffer, display not available\n");
 				continue;
@@ -314,8 +316,10 @@ static int pstore_display(struct cmd_tbl *cmdtp, int flag,  int argc,
 			- pstore_ftrace_size - pstore_console_size;
 		size = pstore_get_buffer(PERSISTENT_RAM_SIG, ptr,
 					 pstore_console_size, buffer);
-		if (size != 0)
+		if (size != 0) {
+			found = true;
 			pstore_print_buffer("Console", buffer, size);
+		}
 	}
 
 	if (type == PSTORE_TYPE_FTRACE || type == PSTORE_TYPE_ALL) {
@@ -326,21 +330,25 @@ static int pstore_display(struct cmd_tbl *cmdtp, int flag,  int argc,
 		 * checking it
 		 */
 		size = pstore_get_buffer(0, ptr, pstore_ftrace_size, buffer);
-		if (size != 0)
+		if (size != 0) {
+			found = true;
 			pstore_print_buffer("FTrace", buffer, size);
+		}
 	}
 
 	if (type == PSTORE_TYPE_PMSG || type == PSTORE_TYPE_ALL) {
 		ptr = pstore_addr + pstore_length - pstore_pmsg_size;
 		size = pstore_get_buffer(PERSISTENT_RAM_SIG, ptr,
 					 pstore_pmsg_size, buffer);
-		if (size != 0)
+		if (size != 0) {
+			found = true;
 			pstore_print_buffer("User", buffer, size);
+		}
 	}
 
 	free(buffer);
 
-	return 0;
+	return found ? CMD_RET_SUCCESS : CMD_RET_FAILURE;
 }
 
 /**
@@ -490,6 +498,9 @@ void fdt_fixup_pstore(void *blob)
 	u32 size_cells_root;
 	u32 addr_cells;
 	u32 size_cells;
+
+	if (fdt_node_offset_by_compatible(blob, -1, "ramoops") >= 0)
+		return;
 
 	nodeoffset = fdt_path_offset(blob, "/");
 	if (nodeoffset < 0) {
