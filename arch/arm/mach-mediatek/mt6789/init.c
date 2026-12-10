@@ -14,6 +14,8 @@
 #include <linux/libfdt.h>
 #include <linux/sizes.h>
 
+#include "mt6789.h"
+
 #define INFRACFG_AO_BASE	0x10001000
 #define MODULE_SW_CG_2_CLR	0xa8
 #define SSUSB_CG		BIT(1)
@@ -147,6 +149,8 @@ static int mt6789_set_load_addr(const char *name, phys_size_t size)
 
 int board_late_init(void)
 {
+	qilin_init();
+
 	/* clk-mt6789 is not built yet: open the SSUSB gate for fastboot */
 	writel(SSUSB_CG, INFRACFG_AO_BASE + MODULE_SW_CG_2_CLR);
 
