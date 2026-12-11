@@ -42,6 +42,12 @@
 #include <linux/arm-smccc.h>
 
 #define MTK_SIP_KERNEL_BOOT			0xC2000115
+
+/* Override when an earlier stage already used the one-shot SMC jump */
+__weak bool mtk_smc_jump_available(void)
+{
+	return true;
+}
 #endif
 
 DECLARE_GLOBAL_DATA_PTR;
@@ -318,14 +324,16 @@ static void boot_jump_linux(struct bootm_headers *images, int flag)
 		update_os_arch_secondary_cores(images->os.arch);
 
 #ifdef CONFIG_MTK_SMC_JUMP
-		arm_smccc_smc(MTK_SIP_KERNEL_BOOT,
-			      (u64)kernel_entry,    // decompressed kernel
-			      (u64)images->ft_addr, // FDT
-			       0, 1, 0, 0, 0,
-			       &smccc_res);
+		if (mtk_smc_jump_available()) {
+			arm_smccc_smc(MTK_SIP_KERNEL_BOOT,
+				      (u64)kernel_entry,    // decompressed kernel
+				      (u64)images->ft_addr, // FDT
+				      0, 1, 0, 0, 0,
+				      &smccc_res);
 
-		// The SMC may take a few ms to jump to kernel. Hang.
-		while(1) {}
+			// The SMC may take a few ms to jump to kernel. Hang.
+			while(1) {}
+		}
 #endif
 
 #ifdef CONFIG_ARMV8_SWITCH_TO_EL1

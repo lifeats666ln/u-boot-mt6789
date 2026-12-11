@@ -155,6 +155,14 @@ int ft_board_setup(void *blob, struct bd_info *bd)
 	return lk_copy_kaslr_seed(blob);
 }
 
+/* LK spent the one-shot MTK_SIP_KERNEL_BOOT SMC on starting U-Boot */
+bool mtk_smc_jump_available(void)
+{
+	return !lk_fdt || !fdt_getprop(lk_fdt,
+				       fdt_path_offset(lk_fdt, "/chosen"),
+				       "linux,initrd-end", NULL);
+}
+
 void qilin_init(void)
 {
 	const char *bc, *slot;
